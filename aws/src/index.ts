@@ -18,7 +18,7 @@
 import { promises as dnsPromises } from 'node:dns';
 import { CONFIG } from './config';
 import { recordVerdict } from './telemetry';
-import { verifyToken, matchesScope, type SigningKey } from './token';
+import { browserHash, sameBrowser, verifyToken, matchesScope, type SigningKey } from './token';
 import { verifyBot, type AllowToggles, type DnsResolver } from './verified-bots';
 
 interface ValidatorConfig {
@@ -158,6 +158,9 @@ async function evaluate(request: CfRequest, config: ValidatorConfig): Promise<Ve
   if (config.denied_fps && config.denied_fps.includes(claims.fp)) {
     return { pass: false, label: 'revoked' };
   }
+  if (!sameBrowser(claims, headerValue(request.headers, 'user-agent'))) {
+    return { pass: false, label: 'invalid' };
+  }
   return { pass: true, label: 'valid' };
 }
 
@@ -283,11 +286,11 @@ function challenge(request: CfRequest, label: string): CfResponse {
       'cache-control': [{ key: 'Cache-Control', value: 'no-store' }],
       [VERDICT_HEADER]: [{ key: VERDICT_HEADER, value: 'challenged' }],
     },
-    body: challengePage(CONFIG.apiBase, CONFIG.siteKey),
+    body: challengePage(CONFIG.apiBase, CONFIG.siteKey, browserHash(headerValue(request.headers, 'user-agent'))),
   };
 }
 
-function challengePage(apiBase: string, siteKey: string): string {
+function challengePage(apiBase: string, siteKey: string, uaHash: string): string {
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -334,7 +337,7 @@ function challengePage(apiBase: string, siteKey: string): string {
     var raw=['wdfp1',canvas32,webgl,screen.width+'x'+screen.height+'x'+screen.colorDepth,tz,navigator.platform||'na',navigator.language||'na'].join('|');
     var buf=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(raw));
     var fp=Array.from(new Uint8Array(buf)).map(function(b){return b.toString(16).padStart(2,'0');}).join('');
-    var body=JSON.stringify({aid:${JSON.stringify(siteKey)},fp:fp,scope:'',ua:navigator.userAgent,webdriver:navigator.webdriver===true,headless:/HeadlessChrome/.test(navigator.userAgent)});
+    var body=JSON.stringify({aid:${JSON.stringify(siteKey)},fp:fp,scope:'',ua:navigator.userAgent,ua_hash:'${uaHash}',webdriver:navigator.webdriver===true,headless:/HeadlessChrome/.test(navigator.userAgent)});
     // Retry only when WebDecoy could not be reached (#1245): network error,
     // timeout, 429 or 5xx. An answer of "not granted" is final.
     var waits=[0,1500,4000];

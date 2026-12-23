@@ -5,7 +5,7 @@
  * route in the Node 18/20 Lambda runtime.
  */
 
-import { createPublicKey, verify as cryptoVerify } from 'node:crypto';
+import { createHash, createPublicKey, verify as cryptoVerify } from 'node:crypto';
 import { resolveRoute } from './route-resolution';
 
 export interface Claims {
@@ -15,6 +15,7 @@ export interface Claims {
   sub?: string;
   fp: string;
   scope: string;
+  ua_hash?: string; // browserHash of the browser that earned it (#2392); absent ⇒ not bound
   iat: number;
   exp: number;
 }
@@ -62,6 +63,17 @@ export function verifyToken(
   } catch {
     return null;
   }
+}
+
+/** The Worker's browserHash (decision.ts): 64 bits of SHA-256 over the User-Agent. */
+export function browserHash(userAgent: string): string {
+  return createHash('sha256').update(userAgent).digest('hex').slice(0, 16);
+}
+
+/** Whether the browser presenting a verified token is the one that earned it.
+ *  A token that carries no binding is accepted, as it was before. */
+export function sameBrowser(claims: Pick<Claims, 'ua_hash'>, userAgent: string): boolean {
+  return !claims.ua_hash || claims.ua_hash === browserHash(userAgent);
 }
 
 /**
