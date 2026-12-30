@@ -20,6 +20,7 @@ import { CONFIG } from './config';
 import { recordVerdict } from './telemetry';
 import { browserHash, sameBrowser, verifyToken, matchesScope, type SigningKey } from './token';
 import { verifyBot, type AllowToggles, type DnsResolver } from './verified-bots';
+import { CHALLENGE_PAGE_HEAD, CHALLENGE_PAGE_TAIL, pageContact, refusalScript, type RefusalContact } from './refusal-page.generated';
 
 interface ValidatorConfig {
   mode: 'monitor' | 'enforce';
@@ -28,6 +29,10 @@ interface ValidatorConfig {
   keys: SigningKey[];
   active_credentials: string[];
   denied_fps: string[];
+  /** The site owner's contact for refused visitors (#2441, #2558). Absent when
+   *  off and from an older backend. Untrusted, display only: nothing in the
+   *  decision reads it. */
+  refusal_contact?: unknown;
   generated_at: number;
 }
 
@@ -117,7 +122,7 @@ async function handle(request: CfRequest): Promise<CfRequest | CfResponse> {
     setHeader(request.headers, VERDICT_HEADER, verdict.label);
     return request;
   }
-  return challenge(request, verdict.label);
+  return challenge(request, verdict.label, config.refusal_contact);
 }
 
 interface Verdict {
@@ -257,7 +262,7 @@ function healthResponse(nonce: string, mode: string): CfResponse {
   };
 }
 
-function challenge(request: CfRequest, label: string): CfResponse {
+function challenge(request: CfRequest, label: string, contact?: unknown): CfResponse {
   const accept = headerValue(request.headers, 'accept');
   if (request.method !== 'GET' || !accept.includes('text/html')) {
     // Keep Lambda's standalone build shape; parity is checked against the shared vectors.
@@ -286,30 +291,22 @@ function challenge(request: CfRequest, label: string): CfResponse {
       'cache-control': [{ key: 'Cache-Control', value: 'no-store' }],
       [VERDICT_HEADER]: [{ key: VERDICT_HEADER, value: 'challenged' }],
     },
-    body: challengePage(CONFIG.apiBase, CONFIG.siteKey, browserHash(headerValue(request.headers, 'user-agent'))),
+    // The site's contact link (#2441), shown only after a final refusal. Read
+    // from the served config as untrusted input; absent from an older config.
+    body: challengePage(CONFIG.apiBase, CONFIG.siteKey, browserHash(headerValue(request.headers, 'user-agent')), pageContact(contact)),
   };
 }
 
-function challengePage(apiBase: string, siteKey: string, uaHash: string): string {
-  return `<!doctype html>
-<html lang="en"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Checking your browser…</title>
-<style>
-  body{font-family:system-ui,sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;background:#0b0e14;color:#e6e6e6}
-  .box{text-align:center;max-width:24rem;padding:2rem}
-  .spin{width:2rem;height:2rem;margin:0 auto 1rem;border:3px solid #2a2f3a;border-top-color:#22d3ee;border-radius:50%;animation:r .8s linear infinite}
-  @keyframes r{to{transform:rotate(360deg)}}
-  p{color:#9aa4b2;font-size:.9rem;line-height:1.5}
-</style></head>
-<body><div class="box">
-  <div class="spin" id="spin"></div>
-  <h1 style="font-size:1.1rem">Checking your browser</h1>
-  <p id="msg">This takes a moment and happens only once.</p>
-</div>
-<script>
-(async function(){
+/**
+ * The page around the script, and its refused state, are the Worker's: see
+ * refusal-page.generated.ts, which is generated and never edited here. The
+ * script below is this validator's own (it has no attestation proxy or outage
+ * pass to call); only its refusal step, wdRefuse, is shared.
+ */
+export function challengePage(apiBase: string, siteKey: string, uaHash: string, contact: RefusalContact | null = null): string {
+  return `${CHALLENGE_PAGE_HEAD}(async function(){
   var msg=document.getElementById('msg');
+  ${refusalScript(contact)}
   try{
     // CANONICAL device fp — MUST match @webdecoy/client computeDeviceFP and the
     // Cloudflare Worker (wdfp1 / golden f233cd…681da).
@@ -337,7 +334,9 @@ function challengePage(apiBase: string, siteKey: string, uaHash: string): string
     var raw=['wdfp1',canvas32,webgl,screen.width+'x'+screen.height+'x'+screen.colorDepth,tz,navigator.platform||'na',navigator.language||'na'].join('|');
     var buf=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(raw));
     var fp=Array.from(new Uint8Array(buf)).map(function(b){return b.toString(16).padStart(2,'0');}).join('');
-    var body=JSON.stringify({aid:${JSON.stringify(siteKey)},fp:fp,scope:'',ua:navigator.userAgent,ua_hash:'${uaHash}',webdriver:navigator.webdriver===true,headless:/HeadlessChrome/.test(navigator.userAgent)});
+    // refusal_reference (#2441): ask ingest for a Reference ID if it finally
+    // refuses. Ingest makes the ID; this only says the page will show one.
+    var body=JSON.stringify({aid:${JSON.stringify(siteKey)},fp:fp,scope:'',ua:navigator.userAgent,ua_hash:'${uaHash}',webdriver:navigator.webdriver===true,headless:/HeadlessChrome/.test(navigator.userAgent),refusal_reference:true});
     // Retry only when WebDecoy could not be reached (#1245): network error,
     // timeout, 429 or 5xx. An answer of "not granted" is final.
     var waits=[0,1500,4000];
@@ -355,8 +354,7 @@ function challengePage(apiBase: string, siteKey: string, uaHash: string): string
         location.reload();return;
       }
       if(out&&out.granted===false){
-        document.getElementById('spin').style.display='none';
-        msg.textContent='Verification did not pass. If you believe this is an error, contact the site owner.';
+        wdRefuse(out);
         return;
       }
     }
@@ -367,5 +365,5 @@ function challengePage(apiBase: string, siteKey: string, uaHash: string): string
     msg.textContent='Verification could not complete. Please retry shortly.';
   }
 })();
-</script></body></html>`;
+${CHALLENGE_PAGE_TAIL}`;
 }

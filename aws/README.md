@@ -33,6 +33,19 @@ function to replicate to the edge.
 Roll out in **monitor** mode first and run the deployment check in the WebDecoy
 dashboard before switching to **enforce**.
 
+## Update
+
+Pull this repository, set `src/config.ts` again, then build and zip as above.
+Upload the zip under a **new** S3 key and update the stack with
+`CodeS3Key=<new key>`, or update the function's code directly. Then publish a
+new function version (`aws lambda publish-version --region us-east-1
+--function-name <function>`) and attach that version's ARN to the
+viewer-request behavior. CloudFront runs only the version it is attached to.
+
+A refused visitor sees the WebDecoy refused page with a **Reference ID** you can
+look up in the dashboard. `src/refusal-page.generated.ts` is generated from the
+Cloudflare Worker's page; do not edit it.
+
 ## Verify
 
 ```bash

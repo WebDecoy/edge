@@ -6,7 +6,8 @@
   "scripts": {
     "typecheck": "tsc --noEmit",
     "build": "tsc -p tsconfig.build.json",
-    "test": "jest"
+    "test": "jest",
+    "gen:refusal-page": "../clearance-worker/node_modules/.bin/tsx scripts/gen-refusal-page.ts"
   },
   "devDependencies": {
     "@types/jest": "^29.5.0",
