@@ -43,7 +43,8 @@ new function version (`aws lambda publish-version --region us-east-1
 viewer-request behavior. CloudFront runs only the version it is attached to.
 
 A refused visitor sees the WebDecoy refused page with a **Reference ID** you can
-look up in the dashboard. `src/refusal-page.generated.ts` is generated from the
+look up in the dashboard, and your contact link when your organization has one
+site. `src/refusal-page.generated.ts` is generated from the
 Cloudflare Worker's page; do not edit it.
 
 ## Verify
